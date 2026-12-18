@@ -3022,4 +3022,20 @@ test('Spell effects', 'the moments that play: a hold breaking shatters, a failed
   T.token('ogre', 60, 60, 'creature', null, ['asleep', 'unconscious']);
   await _wakeOnHurt('creature::ogre');
   T.eq(fx, [['tighten', 'orc'], ['shatter', 'orc'], ['wake', 'ogre']]);
+test('Hands', 'changing one hand of a two-handed grip needs no stow or drop; replacing a different weapon still asks', async T => {
+  let held = { right: 'Scimitar', left: 'Scimitar' };
+  const asked = [], set = [];
+  T.stub('getEntity', () => ({ ref: 'creature::x', type: 'creature', id: 'x', bodyType: 'Humanoid', held }));
+  T.stub('_paStowOrDrop', async (o, n) => { asked.push([o, n]); return 'drop'; });
+  T.stub('_acSetHand', async (ty, id, side, v) => { set.push([side, v]); });
+  T.stub('dropHeldItem', async () => {});
+  T.stub('atSetSlot', async () => {});
+  T.stub('_dlgRender', () => {});
+  _dlgCombatantId = 'creature::x';
+  const pick = value => _dlgChange({ target: { closest: () => ({ dataset: { dchange: 'held', side: 'left' }, value }) } });
+  await pick('Knife');
+  T.eq([asked, set], [[], [['left', 'Knife']]]);
+  held = { right: 'Scimitar', left: 'Dagger' }; set.length = 0;
+  await pick('Knife');
+  T.eq([asked, set], [[['Dagger', 'Knife']], [['left', 'Knife']]]);
 });
