@@ -4002,3 +4002,14 @@ test('Explore', 'bleeding out in an Explore round kills and stops the drain, as 
   T.eq(cleared, [['bleeding', false]]);
   T.ok(said.some(m => /bled out/.test(m)));
 });
+
+test('Lock on', "the GM's browser restores a player's lock that was not saved, and caps a stale round", async T => {
+  T.map(); T.fakeWrites();
+  const q = { update: () => q, eq: async () => ({ error: null }) };
+  T.stubObj(sb, 'from', () => q); T.stub('drawSentinelRanges', () => {}); T.stub('isGM', () => true);
+  T.token('caster', 10, 10); T.token('orc', 30, 10);
+  await _lockOnConfirm({ c: 'caster', s: 'Witch Bolt', t: 'orc', r: 99 });
+  const lock = _lockOnMarker('caster');
+  T.eq([lock.s, lock.t, lock.r <= 98], ['Witch Bolt', 'orc', true]);
+  T.eq([...getConditions('caster')].filter(c => c.startsWith('maintaining:')).length, 1);
+});
