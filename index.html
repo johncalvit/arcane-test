@@ -9921,7 +9921,7 @@ function exportConfig() {
   URL.revokeObjectURL(url);
 }
 
-const VERSION = 'v0.1.20261224d';
+const VERSION = 'v0.1.20261226a';
 
 // ─── UPDATE PROMPT ───────────────────────────────────────────────────────────
 // A tab that has been open for a while keeps running the version it loaded (signing in as someone else does not
@@ -16394,11 +16394,25 @@ async function _lockOnStart(ctx) {
   const targetTok = mapTokens[ctx.targetTokenId];
   if (!casterEnt?.tokenId || !targetTok) return;
   await _startMaintaining(casterEnt, ctx.spell, _tokenCid(targetTok));
-  const old = _lockOnMarker(casterEnt.tokenId);
-  const changes = [['lockon:' + JSON.stringify({ s: ctx.spell.name, t: targetTok.id, r: _atSharedRound() }), true]];
-  if (old) changes.unshift([old.marker, false]);
-  await setConditions(casterEnt.tokenId, changes);
+  const lock = { c: casterEnt.tokenId, s: ctx.spell.name, t: targetTok.id, r: _atSharedRound() };
+  await _lockOnWrite(lock);
+  // The strikes are made by the GM's browser, so it writes the lock again from its own up-to-date copy of the token.
+  if (!isGM() && mapChannel) mapChannel.send({ type: 'broadcast', event: 'lock-on', payload: lock });
   logCombat(`${ctx.spell.name} locks onto ${getEntity(_tokenCid(targetTok))?.name || targetTok.label}.`, 'hit');
+}
+// The hold and the lock go into the caster's token in ONE write, so neither can be saved without the other.
+async function _lockOnWrite(lock) {
+  const targetTok = mapTokens[lock.t];
+  if (!mapTokens[lock.c] || !targetTok) return;
+  const old = [...getConditions(lock.c)].filter(c => c.startsWith('lockon:') || c.startsWith('maintaining:'));
+  await setConditions(lock.c, [...old.map(c => [c, false]),
+    ['maintaining:' + JSON.stringify({ spell: lock.s, target: _tokenCid(targetTok) }), true],
+    ['lockon:' + JSON.stringify({ s: lock.s, t: lock.t, r: lock.r }), true]]);
+}
+// GM: a player's Lock On spell hit.
+async function _lockOnConfirm(lock) {
+  if (!isGM() || !lock) return;
+  await _lockOnWrite({ ...lock, r: Math.min(Number(lock.r) || atRound, atRound) }); // a stale round would delay the strikes
 }
 // Ends a combatant's lock-on for good: stops the maintained spell and removes the lock and its tether.
 async function _lockOnEnd(combatantId, why) {
@@ -16420,7 +16434,10 @@ async function _lockOnAtTurnEnd(combatantId) {
   const spell = info && info.spell.name === lock.s ? info.spell : null;
   const targetTok = mapTokens[lock.t];
   const dropLock = async () => setCondition(casterTok.id, lock.marker, false);
-  if (!spell || !targetTok) { await dropLock(); return; } // the hold already ended
+  if (!spell || !targetTok) { // the hold already ended
+    logCombat(`${lock.s}'s lock on is lost - ${targetTok ? 'it is no longer being maintained' : 'the target is gone'}.`, 'roll');
+    await dropLock(); return;
+  }
   if (lock.r >= _atSharedRound()) return; // the turn it hit: the cast itself was this turn's strike
   const casterEnt = getEntity(combatantId), targetEnt = getEntity(_tokenCid(targetTok));
   const rangeFt = _parseSpellRangeFt(spell.range);
@@ -20634,6 +20651,7 @@ function subscribeMapRealtime() {
     .on('broadcast', { event: 'enc-move' }, ({ payload }) => { if (isGM()) encMoved(payload.tokenId, payload.points); })
     .on('broadcast', { event: 'enc-trigger' }, ({ payload }) => { if (isGM()) encTrigger(payload.reason, payload.opts); })
     .on('broadcast', { event: 'enc-started' }, ({ payload }) => { encStarted(payload); })
+    .on('broadcast', { event: 'lock-on' }, ({ payload }) => { _lockOnConfirm(payload).catch(e => console.warn('lock on not confirmed', e)); })
     .on('broadcast', { event: 'at-done' }, ({ payload }) => {
       if (isGM()) atAcceptAction(payload.combatantId);
     })
